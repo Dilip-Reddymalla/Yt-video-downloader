@@ -3,6 +3,7 @@ import time
 import os
 from models import DownloadRequest
 from components.video_info import VideoInfoPanel
+from components.settings_dialog import SettingsDialog
 from services import YouTubeService, DownloadService, DependencyService, SettingsService, HistoryService
 from services.download_service import DownloadCancelled
 
@@ -25,6 +26,8 @@ class AppController:
         self.video_data = None
         self.available_qualities = []
         self._download_in_progress = False
+        self._pause_requested = False
+        self._pending_request = None
 
     def set_view(self, view):
         self.view = view
@@ -42,6 +45,9 @@ class AppController:
             )
         else:
             self._configure_services()
+
+        # Gentle non-blocking update check
+        threading.Thread(target=self._check_for_update_worker, daemon=True).start()
 
     def _on_ffmpeg_progress(self, msg):
         self.view.root.after(0, lambda: self.view.set_status(msg))
@@ -67,6 +73,34 @@ class AppController:
         self.youtube_service.set_ffmpeg_path(ffmpeg_path)
         self.download_service.set_ffmpeg_path(ffmpeg_path)
 
+    def _check_for_update_worker(self):
+        """Compare installed yt-dlp against PyPI; only logs a gentle note."""
+        try:
+            installed = self.dependency_service.installed_ytdlp_version()
+            latest = self.dependency_service.get_latest_ytdlp_version()
+            if installed and latest and installed != latest:
+                self.view.root.after(
+                    0,
+                    lambda: self.view.log(f"A newer yt-dlp version is available ({latest}); you have {installed}. Use 'Update App' when convenient."),
+                )
+        except Exception:
+            pass
+
+    # ----------------------------------------------------------
+    # Settings
+    # ----------------------------------------------------------
+    def open_settings(self):
+        SettingsDialog(self.view.root, self)
+
+    def apply_settings(self, theme: str, folder: str):
+        self.settings.theme_preference = (theme or "").strip() or "darkly"
+        if folder and os.path.isdir(folder):
+            self.settings.last_download_path = folder
+        self.settings_service.save_settings(self.settings)
+        # Update the in-view download path field to match the new default.
+        if self.view is not None and hasattr(self.view, "path_var"):
+            self.view.root.after(0, lambda: self.view.path_var.set(self.settings.last_download_path))
+
     def update_download_path(self, new_path: str):
         self.settings.last_download_path = new_path
         self.settings_service.save_settings(self.settings)
@@ -74,6 +108,9 @@ class AppController:
     def get_history(self):
         return self.history_service.load_history()
 
+    # ----------------------------------------------------------
+    # Dependency updates
+    # ----------------------------------------------------------
     def update_dependencies(self):
         self.view.log("Starting dependency update...")
         self.view.set_status("Updating...")
@@ -90,6 +127,9 @@ class AppController:
         except Exception as e:
             self._on_ffmpeg_error(str(e))
 
+    # ----------------------------------------------------------
+    # Info fetching
+    # ----------------------------------------------------------
     def fetch_info(self, url):
         threading.Thread(target=self._fetch_worker, args=(url,), daemon=True).start()
 
@@ -116,7 +156,14 @@ class AppController:
                 self.view.show_error("Error", f"Failed after {max_retries} attempts: {str(e)}")
                 self.view.set_status("Error fetching")
 
+    # ----------------------------------------------------------
+    # Download lifecycle: start / pause / resume / cancel
+    # ----------------------------------------------------------
     def start_download(self, url, path, quality_label, selected_items):
+        if self._download_in_progress:
+            self.view.show_info("Info", "A download is already in progress. Pause or cancel it first.")
+            return
+
         if not quality_label:
             self.view.show_error("Error", "Select a quality")
             return
@@ -141,6 +188,9 @@ class AppController:
             is_playlist=is_playlist
         )
 
+        # Fresh download: reset pause/cancel state
+        self._pause_requested = False
+        self._pending_request = None
         threading.Thread(target=self._download_worker, args=(request,), daemon=True).start()
 
     def _download_worker(self, request, attempt=1, max_retries=5):
@@ -170,30 +220,67 @@ class AppController:
             )
             self.view.root.after(0, lambda: self.view.history_panel.load_history(history))
             self._download_in_progress = False
+            self._pause_requested = False
+            self._pending_request = None
 
         except DownloadCancelled:
             self._download_in_progress = False
-            self.view.root.after(0, lambda: self.view.log("Download cancelled."))
-            self.view.root.after(0, lambda: self.view.set_status("Download cancelled"))
+            if self._pause_requested:
+                self._pending_request = request
+                msg = "Download paused. Use 'Resume' to continue."
+            else:
+                self._pending_request = None
+                self.download_service.cleanup_partial_files(request.save_path)
+                msg = "Download cancelled."
+            self.view.root.after(0, lambda m=msg: self.view.log(m))
+            self.view.root.after(0, lambda m=msg: self.view.set_status(m))
 
         except Exception as e:
-            if not self.download_service.is_cancelled() and attempt < max_retries:
+            if not self.download_service.is_cancelled() and not self._pause_requested and attempt < max_retries:
                 self.view.log(f"Connection lost: {str(e)}. Retrying in 5s...")
                 time.sleep(5)
                 self._download_worker(request, attempt + 1, max_retries)
             else:
                 self._download_in_progress = False
-                if self.download_service.is_cancelled():
-                    self.view.root.after(0, lambda: self.view.log("Download cancelled."))
-                    self.view.root.after(0, lambda: self.view.set_status("Download cancelled"))
+                if self._pause_requested:
+                    self._pending_request = request
+                    msg = "Download paused. Use 'Resume' to continue."
+                elif self.download_service.is_cancelled():
+                    self._pending_request = None
+                    self.download_service.cleanup_partial_files(request.save_path)
+                    msg = "Download cancelled."
                 else:
                     self.view.show_error("Error", f"Download failed after {max_retries} attempts: {str(e)}")
-                    self.view.set_status("Error during download")
+                    msg = "Error during download"
+                self.view.root.after(0, lambda m=msg: self.view.set_status(m))
 
     def cancel_download(self):
-        """Cancel the in-progress download, if any."""
+        """Fully cancel the in-progress download and delete partial files."""
         if self._download_in_progress:
+            self._pause_requested = False
+            self._pending_request = None
             self.download_service.cancel()
             self.view.log("Cancelling download...")
         else:
             self.view.show_info("Info", "No download in progress.")
+
+    def pause_download(self):
+        """Pause the in-progress download (keeps partial files for resume)."""
+        if self._download_in_progress:
+            self._pause_requested = True
+            self.download_service.cancel()
+            self.view.log("Pausing download...")
+        else:
+            self.view.show_info("Info", "No download in progress.")
+
+    def resume_download(self):
+        """Resume a previously paused download from where it left off."""
+        if self._download_in_progress:
+            return
+        if self._pending_request is None:
+            self.view.show_info("Info", "Nothing to resume.")
+            return
+        request = self._pending_request
+        self._pending_request = None
+        self._pause_requested = False
+        threading.Thread(target=self._download_worker, args=(request,), daemon=True).start()

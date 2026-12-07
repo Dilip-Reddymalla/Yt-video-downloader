@@ -28,6 +28,24 @@ class DownloadService:
     def is_cancelled(self) -> bool:
         return self._cancel_requested.is_set()
 
+    def cleanup_partial_files(self, save_path):
+        """
+        Remove incomplete .part/.ytdl files yt-dlp leaves behind after a
+        cancelled or paused+aborted download. Called on full cancel.
+        """
+        if not save_path or not os.path.isdir(save_path):
+            return 0
+        removed = 0
+        for root, _dirs, files in os.walk(save_path):
+            for name in files:
+                if name.endswith(".part") or name.endswith(".ytdl"):
+                    try:
+                        os.remove(os.path.join(root, name))
+                        removed += 1
+                    except OSError:
+                        pass
+        return removed
+
     def set_ffmpeg_path(self, path):
         self.ffmpeg_path = path
 

@@ -55,6 +55,24 @@ class YTDLPApp:
 
         self.build_ui()
         self.root.after(500, self._check_clipboard)
+        self._bind_shortcuts()
+
+    def _bind_shortcuts(self):
+        # Ctrl+Enter -> start download
+        self.root.bind_all("<Control-Return>", lambda e: self._trigger_start())
+        # Ctrl+P -> pause, Ctrl+R -> resume
+        for seq in ("<Control-p>", "<Control-P>"):
+            self.root.bind_all(seq, lambda e: self.controller.pause_download())
+        for seq in ("<Control-r>", "<Control-R>"):
+            self.root.bind_all(seq, lambda e: self.controller.resume_download())
+
+    def _trigger_start(self):
+        self.controller.start_download(
+            self.url_var.get().strip(),
+            self.path_var.get().strip(),
+            self.quality_var.get(),
+            self.playlist.get_selected_items(),
+        )
 
     def _check_clipboard(self):
         try:
@@ -98,7 +116,7 @@ class YTDLPApp:
             self.url_var,
             fetch_command=lambda: self.controller.fetch_info(self.url_var.get().strip()),
             update_command=self.controller.update_dependencies,
-            cancel_command=self.controller.cancel_download,
+            settings_command=self.controller.open_settings,
             padding=15
         )
         self.toolbar.pack(fill=X)
@@ -125,7 +143,12 @@ class YTDLPApp:
         self.bottom_frame = tb.Frame(self.main.scrollable, padding=15)
         self.bottom_frame.pack(fill=BOTH, expand=True)
 
-        self.progress_panel = ProgressPanel(self.bottom_frame)
+        self.progress_panel = ProgressPanel(
+            self.bottom_frame,
+            pause_command=self.controller.pause_download,
+            resume_command=self.controller.resume_download,
+            cancel_command=self.controller.cancel_download,
+        )
         self.progress_panel.pack(fill=X, pady=5)
 
         self.log_panel = LogPanel(self.bottom_frame)
@@ -193,6 +216,9 @@ class YTDLPApp:
 
     def progress_hook(self, d):
         if d['status'] == 'downloading':
+
+            info = d.get('info_dict', {})
+            self.progress_panel.set_current_title(info.get('title'))
 
             total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
             downloaded = d.get('downloaded_bytes', 0)

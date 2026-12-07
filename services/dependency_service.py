@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 import shutil
 import urllib.request
 import zipfile
@@ -14,6 +15,7 @@ class DependencyService:
     """
     
     FFMPEG_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+    PYPI_URL = "https://pypi.org/pypi/yt-dlp/json"
     
     def __init__(self):
         # We will store binaries in a "bin" folder next to the app
@@ -114,3 +116,21 @@ class DependencyService:
             )
         except subprocess.CalledProcessError as e:
             raise Exception(f"Failed to update yt-dlp: {e.stderr.decode()}")
+
+    def installed_ytdlp_version(self) -> str | None:
+        """Return the currently installed yt-dlp version."""
+        try:
+            from importlib.metadata import version
+            return version("yt-dlp")
+        except Exception:
+            return None
+
+    def get_latest_ytdlp_version(self) -> str | None:
+        """Query PyPI for the newest yt-dlp version (or None on failure)."""
+        try:
+            req = urllib.request.Request(self.PYPI_URL, headers={"User-Agent": "YT-Downloader"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data.get("info", {}).get("version")
+        except Exception:
+            return None

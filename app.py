@@ -1,12 +1,12 @@
 import logging
 import logging.handlers
-
-import ttkbootstrap as tb
+import tkinter as tk
 
 from ui import YTDLPApp
 from controller import AppController
 from services.settings_service import SettingsService
 from utils.paths import get_app_root
+from utils.theme import current, set_current, mode_for
 
 
 def setup_logging():
@@ -26,20 +26,13 @@ def setup_logging():
     logging.getLogger().addHandler(handler)
 
 
-def _resolve_theme(preferred: str) -> str:
-    """Return a valid ttkbootstrap theme, falling back to 'darkly'."""
-    try:
-        themes = set(tb.Style().theme_names())
-        return preferred if preferred in themes else "darkly"
-    except Exception:
-        return "darkly"
-
-
 def main():
     setup_logging()
-    theme = _resolve_theme(SettingsService().load_settings().theme_preference)
+    settings = SettingsService().load_settings()
+    set_current(mode_for(settings.theme_preference))
 
-    root = tb.Window(themename=theme)
+    root = tk.Tk()
+    root.configure(bg=current()["app"])
     controller = AppController()
     app = YTDLPApp(root, controller)
     controller.set_view(app)

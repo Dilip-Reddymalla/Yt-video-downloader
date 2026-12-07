@@ -1,5 +1,6 @@
 import os
 import threading
+from pathlib import Path
 from yt_dlp import YoutubeDL
 from models import QualityOption
 from models import DownloadRequest
@@ -41,6 +42,32 @@ class DownloadService:
                 if name.endswith(".part") or name.endswith(".ytdl"):
                     try:
                         os.remove(os.path.join(root, name))
+                        removed += 1
+                    except OSError:
+                        pass
+        return removed
+
+    def cleanup_after_download(self, save_path, downloaded_files):
+        """
+        Remove thumbnail/fragment leftovers that share a downloaded video's
+        base name (e.g. title.webp, title.png), plus any .part/.ytdl files.
+        The actual downloaded video files are kept.
+        """
+        if not save_path or not os.path.isdir(save_path):
+            return 0
+        bases = {Path(f).stem for f in downloaded_files if f}
+        helper_exts = {".webp", ".png", ".jpg", ".jpeg", ".vtt", ".srt"}
+        removed = 0
+        for root, _dirs, files in os.walk(save_path):
+            for name in files:
+                full = os.path.join(root, name)
+                if full in (downloaded_files or []):
+                    continue
+                ext = Path(name).suffix.lower()
+                if ext in (".part", ".ytdl") or (ext in helper_exts and any(
+                        name.startswith(b) for b in bases)):
+                    try:
+                        os.remove(full)
                         removed += 1
                     except OSError:
                         pass
@@ -98,6 +125,7 @@ class DownloadService:
             ydl_opts["merge_output_format"] = "mp4"
             ydl_opts["writesubtitles"] = True
             ydl_opts["embedsubtitles"] = True
+            ydl_opts["subtitlesformat"] = "vtt"
             ydl_opts["writethumbnail"] = True
             ydl_opts["postprocessors"].append({
                 "key": "FFmpegVideoConvertor",

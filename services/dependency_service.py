@@ -105,17 +105,31 @@ class DependencyService:
     def update_ytdlp(self, progress_callback=None):
         import sys
         import subprocess
+        import os
+
         if progress_callback:
             progress_callback("Updating yt-dlp via pip...")
-            
+
+        kwargs = {"check": True, "capture_output": True}
+        if os.name == "nt":
+            # Prevent a console window from flashing while pip runs.
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+
         try:
             subprocess.run(
-                [sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
-                check=True,
-                capture_output=True
+                [
+                    sys.executable,
+                    "-m", "pip", "install",
+                    "--disable-pip-version-check",
+                    "-U", "yt-dlp",
+                ],
+                **kwargs,
             )
         except subprocess.CalledProcessError as e:
-            raise Exception(f"Failed to update yt-dlp: {e.stderr.decode()}")
+            detail = e.stderr.decode(errors="replace").strip() if e.stderr else str(e)
+            raise Exception(f"Failed to update yt-dlp: {detail}")
+        except FileNotFoundError as e:
+            raise Exception(f"pip is not available in this environment: {e}")
 
     def installed_ytdlp_version(self) -> str | None:
         """Return the currently installed yt-dlp version."""

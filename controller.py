@@ -2,8 +2,8 @@ import threading
 import time
 import os
 from models import DownloadRequest
-from components.video_info import VideoInfoPanel
 from components.settings_dialog import SettingsDialog
+from utils.helpers import cleanup_thumbnail_cache, restart_app
 from services import YouTubeService, DownloadService, DependencyService, SettingsService, HistoryService
 from services.download_service import DownloadCancelled
 
@@ -34,7 +34,7 @@ class AppController:
 
     def initialize(self):
         # Clean up old thumbnails so we don't leak disk space indefinitely
-        threading.Thread(target=lambda: VideoInfoPanel.cleanup_cache(days=7), daemon=True).start()
+        threading.Thread(target=lambda: cleanup_thumbnail_cache(days=7), daemon=True).start()
 
         if not self.dependency_service.is_ffmpeg_installed():
             self.view.log("FFmpeg missing. Starting auto-install...")
@@ -92,6 +92,10 @@ class AppController:
     def open_settings(self):
         SettingsDialog(self.view.root, self)
 
+    def restart(self):
+        """Restart the application (used to apply an appearance change)."""
+        restart_app()
+
     def apply_settings(self, theme: str, folder: str):
         self.settings.theme_preference = (theme or "").strip() or "darkly"
         if folder and os.path.isdir(folder):
@@ -100,6 +104,8 @@ class AppController:
         # Update the in-view download path field to match the new default.
         if self.view is not None and hasattr(self.view, "path_var"):
             self.view.root.after(0, lambda: self.view.path_var.set(self.settings.last_download_path))
+        # NOTE: themes are applied at startup, not live, to avoid triggering
+        # window re-creation / inconsistency issues during a session.
 
     def update_download_path(self, new_path: str):
         self.settings.last_download_path = new_path
@@ -112,6 +118,17 @@ class AppController:
     # Dependency updates
     # ----------------------------------------------------------
     def update_dependencies(self):
+        import sys
+        if getattr(sys, "frozen", False):
+            # Everything is bundled with this build; there is nothing to install.
+            msg = (
+                "Dependencies (yt-dlp + FFmpeg) are bundled with this build.\n"
+                "To update the engine, download the latest release from GitHub."
+            )
+            self.view.log(msg)
+            self.view.show_info("Update", msg)
+            return
+
         self.view.log("Starting dependency update...")
         self.view.set_status("Updating...")
         threading.Thread(target=self._update_worker, daemon=True).start()
@@ -119,13 +136,25 @@ class AppController:
     def _update_worker(self):
         try:
             self.dependency_service.update_ytdlp(progress_callback=self._on_ffmpeg_progress)
-            self.dependency_service.install_ffmpeg(
-                progress_callback=self._on_ffmpeg_progress,
-                completion_callback=self._on_update_complete,
-                error_callback=self._on_ffmpeg_error
-            )
         except Exception as e:
-            self._on_ffmpeg_error(str(e))
+            import sys
+            if getattr(sys, "frozen", False):
+                msg = (
+                    "Engine auto-update isn't available inside this packaged build. "
+                    "Download the latest release from GitHub for a fresh copy."
+                )
+                self.view.root.after(0, lambda: self.view.show_info("Update", msg))
+                self.view.root.after(0, lambda: self.view.log(msg))
+            else:
+                self._on_ffmpeg_error(str(e))
+            return
+
+        # Ensure FFmpeg binaries are present/current.
+        self.dependency_service.install_ffmpeg(
+            progress_callback=self._on_ffmpeg_progress,
+            completion_callback=self._on_update_complete,
+            error_callback=self._on_ffmpeg_error
+        )
 
     # ----------------------------------------------------------
     # Info fetching
@@ -133,7 +162,7 @@ class AppController:
     def fetch_info(self, url):
         threading.Thread(target=self._fetch_worker, args=(url,), daemon=True).start()
 
-    def _fetch_worker(self, url, attempt=1, max_retries=3):
+    def _fetch_worker(self, url, attempt=1, max_retries=2):
         if not url:
             self.view.show_error("Error", "Enter a URL")
             return
@@ -149,8 +178,8 @@ class AppController:
             self.view.on_fetch_success(model)
         except Exception as e:
             if attempt < max_retries:
-                self.view.log(f"Network error: {str(e)}. Retrying in 5s...")
-                time.sleep(5)
+                self.view.log(f"Network error: {str(e)}. Retrying in 3s...")
+                time.sleep(3)
                 self._fetch_worker(url, attempt + 1, max_retries)
             else:
                 self.view.show_error("Error", f"Failed after {max_retries} attempts: {str(e)}")
@@ -205,6 +234,7 @@ class AppController:
         
         try:
             downloaded_files = self.download_service.download(request, progress_hook=self.view.progress_hook)
+            self.download_service.cleanup_after_download(request.save_path, downloaded_files)
             self.view.on_download_success()
             
             title = self.video_data.get('title', request.url) if self.video_data else request.url
@@ -215,7 +245,7 @@ class AppController:
             history = self.history_service.add_entry(
                 title=title,
                 url=request.url,
-                file_path=request.path,
+                file_path=request.save_path,
                 size=total_size
             )
             self.view.root.after(0, lambda: self.view.history_panel.load_history(history))

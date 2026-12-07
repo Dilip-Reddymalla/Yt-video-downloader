@@ -76,11 +76,26 @@ class DownloadService:
                 "key": "EmbedThumbnail",
             })
 
+        finished_files = []
+
+        def _wrapped_hook(d):
+            # Capture each finished file so the controller can report real sizes.
+            if d.get("status") == "finished":
+                fp = d.get("info_dict", {}).get("filepath")
+                if fp and fp not in finished_files:
+                    finished_files.append(fp)
+            if progress_hook:
+                progress_hook(d)
+
         if progress_hook:
-            ydl_opts["progress_hooks"] = [progress_hook]
+            ydl_opts["progress_hooks"] = [_wrapped_hook]
+        else:
+            ydl_opts["progress_hooks"] = [_wrapped_hook]
 
         if request.playlist_items:
             ydl_opts["playlist_items"] = ",".join(request.playlist_items)
 
         with YoutubeDL(ydl_opts) as ydl:
             ydl.download([request.url])
+
+        return list(finished_files)

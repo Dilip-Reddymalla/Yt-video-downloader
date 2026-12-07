@@ -1,5 +1,6 @@
 import threading
 import time
+import os
 from models import DownloadRequest
 from components.video_info import VideoInfoPanel
 from services import YouTubeService, DownloadService, DependencyService, SettingsService, HistoryService
@@ -123,11 +124,16 @@ class AppController:
             self.view.show_error("Error", "Invalid quality selected")
             return
 
+        # Guard against an empty/cleared folder field
+        save_path = (path or "").strip()
+        if not save_path:
+            save_path = os.path.join(os.path.expanduser("~"), "Downloads")
+
         is_playlist = self.video_data is not None and bool(self.video_data.get('entries'))
 
         request = DownloadRequest(
             url=url,
-            save_path=path,
+            save_path=save_path,
             quality=selected_quality,
             playlist_items=selected_items if selected_items else None,
             is_playlist=is_playlist
@@ -145,15 +151,19 @@ class AppController:
             self.view.set_status(f"Resuming (Attempt {attempt})...")
         
         try:
-            self.download_service.download(request, progress_hook=self.view.progress_hook)
+            downloaded_files = self.download_service.download(request, progress_hook=self.view.progress_hook)
             self.view.on_download_success()
             
             title = self.video_data.get('title', request.url) if self.video_data else request.url
+            total_size = sum(
+                os.path.getsize(f) for f in downloaded_files
+                if f and os.path.isfile(f)
+            )
             history = self.history_service.add_entry(
                 title=title,
                 url=request.url,
                 file_path=request.path,
-                size=0
+                size=total_size
             )
             self.view.root.after(0, lambda: self.view.history_panel.load_history(history))
             

@@ -1,7 +1,10 @@
 import json
+import logging
 from pathlib import Path
 from models import SettingsModel
 from utils.paths import get_app_root
+
+logger = logging.getLogger(__name__)
 
 class SettingsService:
     """
@@ -22,7 +25,7 @@ class SettingsService:
                     filtered_data = {k: v for k, v in data.items() if k in valid_keys}
                     return SettingsModel(**filtered_data)
             except Exception:
-                pass
+                logger.exception("Failed to load settings from %s", self.config_file)
         return SettingsModel()
 
     def save_settings(self, settings: SettingsModel):
@@ -30,4 +33,4 @@ class SettingsService:
             with open(self.config_file, 'w', encoding='utf-8') as f:
                 json.dump(settings.__dict__, f, indent=4)
         except Exception:
-            pass
+            logger.exception("Failed to save settings to %s", self.config_file)

@@ -11,8 +11,13 @@ def build():
         "--noconsole",          # Hide the terminal window
         "--onedir",             # User requested one folder distribution
         "--clean",              # Clean PyInstaller cache
+        "--noconfirm",          # Overwrite existing dist output without prompting
         "--hidden-import", "ttkbootstrap",
         "--hidden-import", "PIL",
+        # Bundle the local FFmpeg binaries so the build is self-contained
+        # and works offline on other machines (no first-run GitHub download).
+        "--add-data", "bin/ffmpeg.exe;bin",
+        "--add-data", "bin/ffprobe.exe;bin",
         "app.py"
     ]
     

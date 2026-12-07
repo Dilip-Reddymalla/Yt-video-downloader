@@ -1,9 +1,12 @@
 import json
+import logging
 from pathlib import Path
 from typing import List
 from models import HistoryEntry
 from datetime import datetime
 from utils.paths import get_app_root
+
+logger = logging.getLogger(__name__)
 
 class HistoryService:
     """
@@ -21,7 +24,7 @@ class HistoryService:
                     data = json.load(f)
                     return [HistoryEntry(**item) for item in data]
             except Exception:
-                pass
+                logger.exception("Failed to load download history from %s", self.history_file)
         return []
 
     def save_history(self, history: List[HistoryEntry]):
@@ -29,7 +32,7 @@ class HistoryService:
             with open(self.history_file, 'w', encoding='utf-8') as f:
                 json.dump([entry.__dict__ for entry in history], f, indent=4)
         except Exception:
-            pass
+            logger.exception("Failed to save download history to %s", self.history_file)
 
     def add_entry(self, title: str, url: str, file_path: str, size: int) -> List[HistoryEntry]:
         history = self.load_history()

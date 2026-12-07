@@ -63,9 +63,8 @@ class HistoryPanel(tb.Frame):
         file_path = item['values'][3]
         
         if os.path.exists(file_path):
-            # Windows specific explorer selection
-            file_path = os.path.normpath(file_path)
-            subprocess.Popen(f'explorer /select,"{file_path}"')
+            # Windows specific explorer selection (argument list avoids quoting/injection issues)
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(file_path)])
         else:
             # Fallback if file was deleted
             folder = os.path.dirname(file_path)

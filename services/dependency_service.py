@@ -1,4 +1,6 @@
 import os
+import sys
+import shutil
 import urllib.request
 import zipfile
 import threading
@@ -14,15 +16,42 @@ class DependencyService:
     FFMPEG_URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
     
     def __init__(self):
-        # We will store binaries in a "bin" folder in the project root
+        # We will store binaries in a "bin" folder next to the app
         self.bin_dir = get_app_root() / "bin"
         self.bin_dir.mkdir(exist_ok=True)
+
+        # In a frozen (PyInstaller) build, bundled files live in _MEIPASS.
+        # Remember that location so we can seed the local bin/ folder from it.
+        self._bundled_bin_dir = None
+        if getattr(sys, 'frozen', False):
+            meipass = getattr(sys, '_MEIPASS', None)
+            if meipass:
+                bundled = Path(meipass) / "bin"
+                if bundled.is_dir():
+                    self._bundled_bin_dir = bundled
         
         self.ffmpeg_exe = self.bin_dir / "ffmpeg.exe"
         self.ffprobe_exe = self.bin_dir / "ffprobe.exe"
 
+    def _ensure_local_binaries(self):
+        """
+        If FFmpeg was bundled into the frozen app, copy it into the local
+        bin/ folder (once) so the app works fully offline on first run.
+        """
+        if self._bundled_bin_dir is None:
+            return
+        for name in ("ffmpeg.exe", "ffprobe.exe"):
+            src = self._bundled_bin_dir / name
+            dst = self.bin_dir / name
+            if src.exists() and not dst.exists():
+                try:
+                    shutil.copy2(src, dst)
+                except Exception:
+                    pass
+
     def is_ffmpeg_installed(self) -> bool:
-        """Checks if ffmpeg and ffprobe are already downloaded."""
+        """Checks if ffmpeg and ffprobe are already available."""
+        self._ensure_local_binaries()
         return self.ffmpeg_exe.exists() and self.ffprobe_exe.exists()
 
     def get_ffmpeg_path(self) -> str:

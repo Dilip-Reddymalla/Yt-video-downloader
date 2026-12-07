@@ -1,7 +1,12 @@
 import os
+import threading
 from yt_dlp import YoutubeDL
 from models import QualityOption
 from models import DownloadRequest
+
+
+class DownloadCancelled(Exception):
+    """Raised internally when the user cancels an in-progress download."""
 
 
 class DownloadService:
@@ -14,6 +19,14 @@ class DownloadService:
 
     def __init__(self):
         self.ffmpeg_path = None
+        self._cancel_requested = threading.Event()
+
+    def cancel(self):
+        """Request cancellation of the current download (thread-safe)."""
+        self._cancel_requested.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_requested.is_set()
 
     def set_ffmpeg_path(self, path):
         self.ffmpeg_path = path
@@ -76,9 +89,14 @@ class DownloadService:
                 "key": "EmbedThumbnail",
             })
 
+        # Clear any stale cancellation request before starting.
+        self._cancel_requested.clear()
+
         finished_files = []
 
         def _wrapped_hook(d):
+            if self._cancel_requested.is_set():
+                raise DownloadCancelled()
             # Capture each finished file so the controller can report real sizes.
             if d.get("status") == "finished":
                 fp = d.get("info_dict", {}).get("filepath")
@@ -87,10 +105,7 @@ class DownloadService:
             if progress_hook:
                 progress_hook(d)
 
-        if progress_hook:
-            ydl_opts["progress_hooks"] = [_wrapped_hook]
-        else:
-            ydl_opts["progress_hooks"] = [_wrapped_hook]
+        ydl_opts["progress_hooks"] = [_wrapped_hook]
 
         if request.playlist_items:
             ydl_opts["playlist_items"] = ",".join(request.playlist_items)

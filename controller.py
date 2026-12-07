@@ -4,6 +4,7 @@ import os
 from models import DownloadRequest
 from components.video_info import VideoInfoPanel
 from services import YouTubeService, DownloadService, DependencyService, SettingsService, HistoryService
+from services.download_service import DownloadCancelled
 
 class AppController:
     """
@@ -23,6 +24,7 @@ class AppController:
         self.settings = self.settings_service.load_settings()
         self.video_data = None
         self.available_qualities = []
+        self._download_in_progress = False
 
     def set_view(self, view):
         self.view = view
@@ -145,6 +147,7 @@ class AppController:
         total_videos = len(request.playlist_items) if request.playlist_items else 1
         
         if attempt == 1:
+            self._download_in_progress = True
             self.view.on_download_start(total_videos)
         else:
             self.view.log(f"Resuming download... (Attempt {attempt})")
@@ -166,12 +169,31 @@ class AppController:
                 size=total_size
             )
             self.view.root.after(0, lambda: self.view.history_panel.load_history(history))
-            
+            self._download_in_progress = False
+
+        except DownloadCancelled:
+            self._download_in_progress = False
+            self.view.root.after(0, lambda: self.view.log("Download cancelled."))
+            self.view.root.after(0, lambda: self.view.set_status("Download cancelled"))
+
         except Exception as e:
-            if attempt < max_retries:
+            if not self.download_service.is_cancelled() and attempt < max_retries:
                 self.view.log(f"Connection lost: {str(e)}. Retrying in 5s...")
                 time.sleep(5)
                 self._download_worker(request, attempt + 1, max_retries)
             else:
-                self.view.show_error("Error", f"Download failed after {max_retries} attempts: {str(e)}")
-                self.view.set_status("Error during download")
+                self._download_in_progress = False
+                if self.download_service.is_cancelled():
+                    self.view.root.after(0, lambda: self.view.log("Download cancelled."))
+                    self.view.root.after(0, lambda: self.view.set_status("Download cancelled"))
+                else:
+                    self.view.show_error("Error", f"Download failed after {max_retries} attempts: {str(e)}")
+                    self.view.set_status("Error during download")
+
+    def cancel_download(self):
+        """Cancel the in-progress download, if any."""
+        if self._download_in_progress:
+            self.download_service.cancel()
+            self.view.log("Cancelling download...")
+        else:
+            self.view.show_info("Info", "No download in progress.")

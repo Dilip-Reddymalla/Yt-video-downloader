@@ -1,4 +1,3 @@
-import tkinter as tk
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
@@ -7,10 +6,10 @@ class Toolbar(tb.Frame):
     Component responsible for the top toolbar.
     Contains the URL input and the Fetch button.
     """
-    def __init__(self, parent, url_var, fetch_command, update_command, **kwargs):
+    def __init__(self, parent, url_var, fetch_command, update_command, cancel_command, **kwargs):
         super().__init__(parent, **kwargs)
         
-        # Configure columns: label(0) -> entry(1, expandable) -> button(2) -> button(3)
+        # Configure columns: label(0) -> entry(1, expandable) -> button(2) -> button(3) -> button(4)
         self.columnconfigure(1, weight=1)
 
         tb.Label(
@@ -38,3 +37,10 @@ class Toolbar(tb.Frame):
             bootstyle=INFO,
             command=update_command
         ).grid(row=0, column=3, padx=(10, 0), pady=10)
+
+        tb.Button(
+            self,
+            text="Cancel",
+            bootstyle=DANGER,
+            command=cancel_command
+        ).grid(row=0, column=4, padx=(10, 0), pady=10)

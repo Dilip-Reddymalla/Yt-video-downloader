@@ -34,7 +34,7 @@ class VideoInfoPanel:
         self.thumbnail_label.grid(
             row=0,
             column=0,
-            rowspan=6,
+            rowspan=5,
             padx=10,
             pady=10
         )
@@ -70,12 +70,6 @@ class VideoInfoPanel:
         )
         self.date_label.grid(row=4, column=1, sticky="w")
 
-        self.resolution_label = tb.Label(
-            self.frame,
-            text="Maximum Resolution: -"
-        )
-        self.resolution_label.grid(row=5, column=1, sticky="w")
-
     def update(self, model:VideoInfoModel):
         """
         Update the video information panel using a VideoInfoModel.
@@ -104,10 +98,6 @@ class VideoInfoPanel:
 
         self.date_label.configure(
             text=f"Upload Date: {model.upload_date}"
-        )
-
-        self.resolution_label.configure(
-            text=f"Maximum Resolution: {model.max_resolution}"
         )
 
         # -------------------------

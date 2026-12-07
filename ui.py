@@ -3,7 +3,7 @@ from tkinter import messagebox
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
-from utils.helpers import seconds_to_time
+from utils.helpers import seconds_to_time, theme_colors
 from components.video_info import VideoInfoPanel
 from components.playlist_panel import PlaylistPanel
 from components.log_panel import LogPanel
@@ -17,7 +17,8 @@ from components.history_panel import HistoryPanel
 class ScrollableFrame(tb.Frame):
     def __init__(self, parent, *args, **kwargs):
         super().__init__(parent, *args, **kwargs)
-        self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
+        colors = theme_colors()
+        self.canvas = tk.Canvas(self, bg=colors["bg"], highlightthickness=0, bd=0)
         self.scrollbar = tb.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.scrollable = tb.Frame(self.canvas)
         self.window_id = self.canvas.create_window((0, 0), window=self.scrollable, anchor="nw")
@@ -97,6 +98,7 @@ class YTDLPApp:
             self.url_var,
             fetch_command=lambda: self.controller.fetch_info(self.url_var.get().strip()),
             update_command=self.controller.update_dependencies,
+            cancel_command=self.controller.cancel_download,
             padding=15
         )
         self.toolbar.pack(fill=X)

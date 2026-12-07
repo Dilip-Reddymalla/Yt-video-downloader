@@ -28,7 +28,6 @@ class VideoInfoModel:
     # -------------------------
 
     thumbnail: str | None = None
-    max_resolution: str = "Unknown"
 
     # -------------------------
     # Download information

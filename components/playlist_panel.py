@@ -2,6 +2,8 @@ import tkinter as tk
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
+from utils.helpers import theme_colors
+
 
 class PlaylistPanel:
     """Scrollable playlist component."""
@@ -17,9 +19,12 @@ class PlaylistPanel:
             text="Playlist"
         )
 
+        colors = theme_colors()
+
         self.canvas = tk.Canvas(
             self.frame,
             height=self.HEIGHT,
+            bg=colors["bg"],
             highlightthickness=0,
             bd=0
         )

@@ -4,6 +4,8 @@ import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 import datetime
 
+from utils.helpers import theme_colors
+
 class LogPanel(tb.Frame):
     """
     Component responsible for displaying application logs.
@@ -11,12 +13,21 @@ class LogPanel(tb.Frame):
     """
     def __init__(self, parent, **kwargs):
         super().__init__(parent, **kwargs)
-        
-        self.log_box = tk.Text(self, height=12)
+
+        colors = theme_colors()
+        self.log_box = tk.Text(
+            self,
+            height=12,
+            bg=colors["bg"],
+            fg=colors["fg"],
+            insertbackground=colors["fg"],
+            relief="flat",
+            bd=0,
+        )
         self.log_box.pack(fill=BOTH, expand=True)
         
         # Configure tags for future text styling (colors, levels, etc.)
-        self.log_box.tag_configure("info", foreground="white")
+        self.log_box.tag_configure("info", foreground=colors["fg"])
         self.log_box.tag_configure("error", foreground="red")
         self.log_box.tag_configure("timestamp", foreground="gray")
 

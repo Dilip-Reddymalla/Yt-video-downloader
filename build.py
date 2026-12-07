@@ -19,6 +19,7 @@ def build():
         "--add-data", "bin/ffmpeg.exe;bin",
         "--add-data", "bin/ffprobe.exe;bin",
         "--add-data", "bin/yt-dlp.exe;bin",
+        "--add-data", "bin/deno.exe;bin",
         "app.py"
     ]
     

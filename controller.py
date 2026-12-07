@@ -81,6 +81,13 @@ class AppController:
         """(Replaced by _ensure_engine_worker) kept for API compatibility."""
         pass
 
+    @staticmethod
+    def _ver_key(v):
+        try:
+            return tuple(int(x) for x in str(v).replace(",", ".").split("."))
+        except Exception:
+            return (0,)
+
     def _ensure_engine_worker(self):
         """Ensure the standalone engine exists and auto-update it to the latest."""
         try:
@@ -91,7 +98,7 @@ class AppController:
 
             installed = self.dependency_service.installed_ytdlp_version()
             latest = self.dependency_service.get_latest_ytdlp_version()
-            if installed and latest and installed != latest:
+            if installed and latest and self._ver_key(installed) != self._ver_key(latest):
                 self.view.log(f"Updating yt-dlp engine ({installed} -> {latest})...")
                 self.dependency_service.update_ytdlp(
                     progress_callback=self._on_ffmpeg_progress

@@ -60,12 +60,19 @@ class DownloadService:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            env=self._engine_env(),
             **_no_window_flags(),
         )
 
         self._stream_progress(proc, progress_hook)
 
         return self._collect_finished_files(request.save_path)
+
+    def _engine_env(self):
+        env = dict(os.environ)
+        if self.ffmpeg_path:
+            env["PATH"] = self.ffmpeg_path + os.pathsep + env.get("PATH", "")
+        return env
 
     # ----------------------------------------------------------
     def _output_template(self, request):
@@ -78,6 +85,9 @@ class DownloadService:
         cmd = [self.engine_path]
         if self.ffmpeg_path:
             cmd += ["--ffmpeg-location", self.ffmpeg_path]
+            deno = os.path.join(self.ffmpeg_path, "deno.exe")
+            if os.path.exists(deno):
+                cmd += ["--js-runtimes", f"deno:{deno}"]
         cmd += [request.url, "-f", request.quality.format_selector,
                 "-o", outtmpl, "--newline", "--no-mtime"]
 

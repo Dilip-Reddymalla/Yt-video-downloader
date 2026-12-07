@@ -31,8 +31,13 @@ class YouTubeService:
         if not self.engine_path or not os.path.exists(self.engine_path):
             raise Exception("The yt-dlp engine is not available.")
         cmd = [self.engine_path]
+        env = dict(os.environ)
         if self.ffmpeg_path:
             cmd += ["--ffmpeg-location", self.ffmpeg_path]
+            deno = os.path.join(self.ffmpeg_path, "deno.exe")
+            if os.path.exists(deno):
+                cmd += ["--js-runtimes", f"deno:{deno}"]
+            env["PATH"] = self.ffmpeg_path + os.pathsep + env.get("PATH", "")
         cmd += args
         return subprocess.run(
             cmd,
@@ -40,6 +45,7 @@ class YouTubeService:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
             **_no_window_flags(),
         )
 

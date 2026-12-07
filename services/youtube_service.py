@@ -51,7 +51,8 @@ class YouTubeService:
 
     def fetch_raw_info(self, url):
         result = self._run([
-            "--skip-download", "--dump-single-json", "--no-warnings", url,
+            "--skip-download", "--dump-single-json", "--no-warnings",
+            "--flat-playlist", url,
         ])
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()

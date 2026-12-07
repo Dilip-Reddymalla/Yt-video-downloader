@@ -312,17 +312,9 @@ class PlaylistPanel:
         c = P()
         self.frame = card(parent)
         title_label(self.frame, "PLAYLIST").pack(anchor="w", padx=12, pady=(10, 4))
-        self.canvas = tk.Canvas(self.frame, bg=c["card"], highlightthickness=0, bd=0, height=160)
-        sb = tk.Scrollbar(self.frame, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=sb.set)
-        self.canvas.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=(0, 12))
-        sb.pack(side="right", fill="y", padx=(0, 8), pady=(0, 12))
-        self.inner = tk.Frame(self.canvas, bg=c["card"])
-        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda e: self.canvas.configure(
-            scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(
-            self._win, width=e.width))
+        # Listed inline; the outer page scrolls when the list is long.
+        self.inner = tk.Frame(self.frame, bg=c["card"])
+        self.inner.pack(fill="x", padx=6, pady=(0, 10))
         self._entries = []
 
     def show(self, before_widget=None):
@@ -341,10 +333,14 @@ class PlaylistPanel:
         self.clear()
         for idx, entry in enumerate(entries, start=1):
             var = tk.BooleanVar(value=True)
-            cb = tk.Checkbutton(self.inner, text=f"{idx}. {entry.get('title', 'Unknown')}",
-                                variable=var, bg=P()["card"], fg=P()["text"],
-                                activebackground=P()["card"], activeforeground=P()["text"],
-                                selectcolor=P()["field"], anchor="w", padx=6)
+            cb = tk.Checkbutton(
+                self.inner,
+                text=f"{idx}. {entry.get('title', 'Unknown')}",
+                variable=var,
+                bg=P()["card"], fg=P()["text"],
+                activebackground=P()["card"], activeforeground=P()["text"],
+                selectcolor=P()["field"], anchor="w", padx=6,
+            )
             cb.pack(fill="x", pady=1)
             self._entries.append((var, idx))
 

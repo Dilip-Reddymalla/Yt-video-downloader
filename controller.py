@@ -46,8 +46,8 @@ class AppController:
         else:
             self._configure_services()
 
-        # Gentle non-blocking update check
-        threading.Thread(target=self._check_for_update_worker, daemon=True).start()
+        # Ensure the standalone engine is present and auto-update it.
+        threading.Thread(target=self._ensure_engine_worker, daemon=True).start()
 
     def _on_ffmpeg_progress(self, msg):
         self.view.root.after(0, lambda: self.view.set_status(msg))
@@ -70,21 +70,46 @@ class AppController:
 
     def _configure_services(self):
         ffmpeg_path = self.dependency_service.get_ffmpeg_path()
+        engine_path = self.dependency_service.get_engine_path()
         self.youtube_service.set_ffmpeg_path(ffmpeg_path)
         self.download_service.set_ffmpeg_path(ffmpeg_path)
+        if engine_path:
+            self.youtube_service.set_engine_path(engine_path)
+            self.download_service.set_engine_path(engine_path)
 
     def _check_for_update_worker(self):
-        """Compare installed yt-dlp against PyPI; only logs a gentle note."""
+        """(Replaced by _ensure_engine_worker) kept for API compatibility."""
+        pass
+
+    def _ensure_engine_worker(self):
+        """Ensure the standalone engine exists and auto-update it to the latest."""
         try:
+            if not self.dependency_service.is_engine_installed():
+                self.view.log("Downloading the yt-dlp engine...")
+                self.dependency_service.ensure_engine()
+            self._configure_services()
+
             installed = self.dependency_service.installed_ytdlp_version()
             latest = self.dependency_service.get_latest_ytdlp_version()
             if installed and latest and installed != latest:
-                self.view.root.after(
-                    0,
-                    lambda: self.view.log(f"A newer yt-dlp version is available ({latest}); you have {installed}. Use 'Update App' when convenient."),
+                self.view.log(f"Updating yt-dlp engine ({installed} -> {latest})...")
+                self.dependency_service.update_ytdlp(
+                    progress_callback=self._on_ffmpeg_progress
                 )
-        except Exception:
-            pass
+                self.view.root.after(
+                    0, lambda: self.view.log("yt-dlp engine updated automatically.")
+                )
+
+            # Auto-refresh FFmpeg/FFprobe if missing or stale.
+            if not self.dependency_service.is_ffmpeg_installed():
+                self.view.log("Downloading FFmpeg...")
+            self.dependency_service.ensure_ffmpeg_sync(
+                progress_callback=self._on_ffmpeg_progress
+            )
+        except Exception as e:
+            self.view.root.after(
+                0, lambda: self.view.log(f"Engine setup/update skipped: {e}")
+            )
 
     # ----------------------------------------------------------
     # Settings
@@ -220,6 +245,7 @@ class AppController:
         # Fresh download: reset pause/cancel state
         self._pause_requested = False
         self._pending_request = None
+        self.download_service.reset_cancel()
         threading.Thread(target=self._download_worker, args=(request,), daemon=True).start()
 
     def _download_worker(self, request, attempt=1, max_retries=5):
@@ -229,6 +255,18 @@ class AppController:
             self._download_in_progress = True
             self.view.on_download_start(total_videos)
         else:
+            if self.download_service.is_cancelled() or self._pause_requested:
+                self._download_in_progress = False
+                if self._pause_requested:
+                    self._pending_request = request
+                    msg = "Download paused. Use 'Resume' to continue."
+                else:
+                    self._pending_request = None
+                    self.download_service.cleanup_partial_files(request.save_path)
+                    msg = "Download cancelled."
+                self.view.root.after(0, lambda m=msg: self.view.log(m))
+                self.view.root.after(0, lambda m=msg: self.view.set_status(m))
+                return
             self.view.log(f"Resuming download... (Attempt {attempt})")
             self.view.set_status(f"Resuming (Attempt {attempt})...")
         
@@ -313,4 +351,5 @@ class AppController:
         request = self._pending_request
         self._pending_request = None
         self._pause_requested = False
+        self.download_service.reset_cancel()
         threading.Thread(target=self._download_worker, args=(request,), daemon=True).start()

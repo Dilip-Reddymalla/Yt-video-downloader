@@ -1,9 +1,20 @@
 import os
+import re
+import subprocess
 import threading
+import time
 from pathlib import Path
-from yt_dlp import YoutubeDL
-from models import QualityOption
+
 from models import DownloadRequest
+
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4a", ".mp3",
+                    ".opus", ".flac", ".wav", ".ogg", ".mka"}
+
+
+def _no_window_flags():
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
 
 
 class DownloadCancelled(Exception):
@@ -12,28 +23,134 @@ class DownloadCancelled(Exception):
 
 class DownloadService:
     """
-    Handles all downloading through yt-dlp.
-
-    The UI should never directly communicate
-    with YoutubeDL.
+    Downloads using the standalone `yt-dlp.exe` engine via subprocess,
+    forwarding progress events to the UI hook.
     """
 
     def __init__(self):
+        self.engine_path = None
         self.ffmpeg_path = None
         self._cancel_requested = threading.Event()
 
     def cancel(self):
-        """Request cancellation of the current download (thread-safe)."""
         self._cancel_requested.set()
+
+    def reset_cancel(self):
+        self._cancel_requested.clear()
 
     def is_cancelled(self) -> bool:
         return self._cancel_requested.is_set()
 
+    def set_engine_path(self, path):
+        self.engine_path = path
+
+    def set_ffmpeg_path(self, path):
+        self.ffmpeg_path = path
+
+    # ----------------------------------------------------------
+    def download(self, request: DownloadRequest, progress_hook=None):
+        outtmpl = self._output_template(request)
+        cmd = self._build_command(request, outtmpl)
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            **_no_window_flags(),
+        )
+
+        self._stream_progress(proc, progress_hook)
+
+        return self._collect_finished_files(request.save_path)
+
+    # ----------------------------------------------------------
+    def _output_template(self, request):
+        if request.is_playlist:
+            return os.path.join(request.save_path, "%(playlist_title)s",
+                                "%(playlist_index)s - %(title)s.%(ext)s")
+        return os.path.join(request.save_path, "%(title)s.%(ext)s")
+
+    def _build_command(self, request, outtmpl):
+        cmd = [self.engine_path]
+        if self.ffmpeg_path:
+            cmd += ["--ffmpeg-location", self.ffmpeg_path]
+        cmd += [request.url, "-f", request.quality.format_selector,
+                "-o", outtmpl, "--newline", "--no-mtime"]
+
+        if request.quality.format_selector == "bestaudio/best":
+            cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "0",
+                    "--embed-thumbnail"]
+        else:
+            cmd += ["--merge-output-format", "mp4", "--embed-thumbnail",
+                    "--embed-subs", "--sub-langs", "en"]
+
+        if request.playlist_items:
+            cmd += ["--playlist-items", ",".join(request.playlist_items)]
+        return cmd
+
+    def _stream_progress(self, proc, progress_hook):
+        percent_re = re.compile(r"\[download\]\s+([\d.]+)%")
+        stderr_lines = []
+
+        def _collect_err():
+            try:
+                for line in proc.stderr:
+                    stderr_lines.append(line)
+            except Exception:
+                pass
+
+        reader = threading.Thread(target=_collect_err, daemon=True)
+        reader.start()
+
+        try:
+            for line in proc.stdout:
+                if self._cancel_requested.is_set():
+                    proc.terminate()
+                    break
+                m = percent_re.search(line)
+                if m and progress_hook:
+                    pct = float(m.group(1))
+                    progress_hook({
+                        "status": "downloading",
+                        "total_bytes": 100000,
+                        "downloaded_bytes": pct * 1000,
+                        "speed": None,
+                        "eta": None,
+                    })
+            proc.wait()
+        except Exception:
+            proc.wait()
+
+        if self._cancel_requested.is_set():
+            raise DownloadCancelled()
+        if proc.returncode != 0:
+            tail = "".join(stderr_lines[-20:]).strip()
+            raise Exception(tail or "yt-dlp download failed")
+
+    def _collect_finished_files(self, save_path):
+        if not save_path or not os.path.isdir(save_path):
+            return []
+        cutoff = time.time() - 600
+        found = []
+        for root, _dirs, files in os.walk(save_path):
+            for name in files:
+                full = os.path.join(root, name)
+                ext = Path(name).suffix.lower()
+                if ext not in VIDEO_EXTENSIONS:
+                    continue
+                try:
+                    if os.path.getmtime(full) >= cutoff:
+                        found.append(full)
+                except OSError:
+                    pass
+        return found
+
+    # ----------------------------------------------------------
     def cleanup_partial_files(self, save_path):
-        """
-        Remove incomplete .part/.ytdl files yt-dlp leaves behind after a
-        cancelled or paused+aborted download. Called on full cancel.
-        """
         if not save_path or not os.path.isdir(save_path):
             return 0
         removed = 0
@@ -48,11 +165,6 @@ class DownloadService:
         return removed
 
     def cleanup_after_download(self, save_path, downloaded_files):
-        """
-        Remove thumbnail/fragment leftovers that share a downloaded video's
-        base name (e.g. title.webp, title.png), plus any .part/.ytdl files.
-        The actual downloaded video files are kept.
-        """
         if not save_path or not os.path.isdir(save_path):
             return 0
         bases = {Path(f).stem for f in downloaded_files if f}
@@ -72,91 +184,3 @@ class DownloadService:
                     except OSError:
                         pass
         return removed
-
-    def set_ffmpeg_path(self, path):
-        self.ffmpeg_path = path
-
-    def download(
-        self,
-        request: DownloadRequest,
-        progress_hook=None,
-    ):
-        """
-        Download a video or playlist.
-        """
-
-        if request.is_playlist:
-            outtmpl = os.path.join(
-                request.save_path,
-                "%(playlist_title)s",
-                "%(playlist_index)s - %(title)s.%(ext)s"
-            )
-        else:
-            outtmpl = os.path.join(
-                request.save_path,
-                "%(title)s.%(ext)s"
-            )
-
-        is_audio_only = request.quality.format_selector == "bestaudio/best"
-
-        ydl_opts = {
-            "format": request.quality.format_selector,
-            "outtmpl": outtmpl,
-            "noplaylist": False,
-            "compat_opts": set(["no-live-chat"]),
-            "subtitleslangs": ["en", "en.*", "-live_chat"],
-            "postprocessors": [],
-        }
-
-        if self.ffmpeg_path:
-            ydl_opts["ffmpeg_location"] = self.ffmpeg_path
-
-        if is_audio_only:
-            ydl_opts["postprocessors"].append({
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "192",
-            })
-            ydl_opts["writethumbnail"] = True
-            ydl_opts["postprocessors"].append({
-                "key": "EmbedThumbnail",
-            })
-        else:
-            ydl_opts["merge_output_format"] = "mp4"
-            ydl_opts["writesubtitles"] = True
-            ydl_opts["embedsubtitles"] = True
-            ydl_opts["subtitlesformat"] = "vtt"
-            ydl_opts["writethumbnail"] = True
-            ydl_opts["postprocessors"].append({
-                "key": "FFmpegVideoConvertor",
-                "preferedformat": "mp4",
-            })
-            ydl_opts["postprocessors"].append({
-                "key": "EmbedThumbnail",
-            })
-
-        # Clear any stale cancellation request before starting.
-        self._cancel_requested.clear()
-
-        finished_files = []
-
-        def _wrapped_hook(d):
-            if self._cancel_requested.is_set():
-                raise DownloadCancelled()
-            # Capture each finished file so the controller can report real sizes.
-            if d.get("status") == "finished":
-                fp = d.get("info_dict", {}).get("filepath")
-                if fp and fp not in finished_files:
-                    finished_files.append(fp)
-            if progress_hook:
-                progress_hook(d)
-
-        ydl_opts["progress_hooks"] = [_wrapped_hook]
-
-        if request.playlist_items:
-            ydl_opts["playlist_items"] = ",".join(request.playlist_items)
-
-        with YoutubeDL(ydl_opts) as ydl:
-            ydl.download([request.url])
-
-        return list(finished_files)

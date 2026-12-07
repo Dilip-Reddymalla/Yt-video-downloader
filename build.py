@@ -18,6 +18,7 @@ def build():
         # and works offline on other machines (no first-run GitHub download).
         "--add-data", "bin/ffmpeg.exe;bin",
         "--add-data", "bin/ffprobe.exe;bin",
+        "--add-data", "bin/yt-dlp.exe;bin",
         "app.py"
     ]
     
